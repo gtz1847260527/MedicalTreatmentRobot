@@ -33,9 +33,11 @@ class LrcView @JvmOverloads constructor(
 
     private var verticalOffset = 0f
     private var activeHorizontalOffset = 0f
+    private var nextHorizontalOffset = 0f
 
     private var verticalScrollAnimator: ValueAnimator? = null
-    private var horizontalScrollAnimator: ValueAnimator? = null
+    private var activeHorizontalScrollAnimator: ValueAnimator? = null
+    private var nextHorizontalScrollAnimator: ValueAnimator? = null
 
     private val clipRect = Rect()
 
@@ -78,10 +80,13 @@ class LrcView @JvmOverloads constructor(
         currentLine = -1
         verticalOffset = 0f
         activeHorizontalOffset = 0f
+        nextHorizontalOffset = 0f
         verticalScrollAnimator?.cancel()
-        horizontalScrollAnimator?.cancel()
+        activeHorizontalScrollAnimator?.cancel()
+        nextHorizontalScrollAnimator?.cancel()
         verticalScrollAnimator = null
-        horizontalScrollAnimator = null
+        activeHorizontalScrollAnimator = null
+        nextHorizontalScrollAnimator = null
     }
 
     private fun findCurrentLine() {
@@ -113,6 +118,7 @@ class LrcView @JvmOverloads constructor(
                 startVerticalScrollAnim()
             }
             startActiveHorizontalScroll()
+            startNextHorizontalScroll()
         }
         invalidate()
     }
@@ -145,19 +151,50 @@ class LrcView @JvmOverloads constructor(
     }
 
     private fun startActiveHorizontalScroll() {
-        horizontalScrollAnimator?.cancel()
-        activeHorizontalOffset = 0f
+        if (currentLine !in lrcLines.indices) {
+            activeHorizontalScrollAnimator?.cancel()
+            activeHorizontalOffset = 0f
+            return
+        }
+        activeHorizontalScrollAnimator = startHorizontalScroll(
+            text = lrcLines[currentLine].text,
+            paint = activePaint,
+            currentAnimator = activeHorizontalScrollAnimator,
+            onOffsetChanged = { activeHorizontalOffset = it }
+        )
+    }
 
-        if (currentLine !in lrcLines.indices) return
+    private fun startNextHorizontalScroll() {
+        val nextIndex = currentLine + 1
+        if (nextIndex !in lrcLines.indices) {
+            nextHorizontalScrollAnimator?.cancel()
+            nextHorizontalOffset = 0f
+            return
+        }
+        nextHorizontalScrollAnimator = startHorizontalScroll(
+            text = lrcLines[nextIndex].text,
+            paint = nextPaint,
+            currentAnimator = nextHorizontalScrollAnimator,
+            onOffsetChanged = { nextHorizontalOffset = it }
+        )
+    }
 
-        val text = lrcLines[currentLine].text
-        if (text.isEmpty()) return
+    private fun startHorizontalScroll(
+        text: String,
+        paint: Paint,
+        currentAnimator: ValueAnimator?,
+        onOffsetChanged: (Float) -> Unit
+    ): ValueAnimator? {
+        currentAnimator?.cancel()
+        onOffsetChanged(0f)
+
+        if (text.isEmpty()) return null
 
         val available = getAvailableTextWidth()
-        if (available <= 0f) return
+        if (available <= 0f) return null
 
-        val textWidth = activePaint.measureText(text)
-        if (textWidth <= available) return
+        val textWidth = paint.measureText(text)
+        if (textWidth <= available) return null
 
         val maxScroll = textWidth - available
         val duration = max(
@@ -165,17 +202,16 @@ class LrcView @JvmOverloads constructor(
             (maxScroll / HORIZONTAL_SCROLL_SPEED_PX_PER_SEC * 1000f).toLong()
         ).coerceAtMost(MAX_HORIZONTAL_SCROLL_DURATION_MS)
 
-        val anim = ValueAnimator.ofFloat(0f, maxScroll).apply {
+        return ValueAnimator.ofFloat(0f, maxScroll).apply {
             this.duration = duration
             startDelay = HORIZONTAL_SCROLL_START_DELAY_MS
             interpolator = LinearInterpolator()
             addUpdateListener { animator ->
-                activeHorizontalOffset = animator.animatedValue as Float
+                onOffsetChanged(animator.animatedValue as Float)
                 invalidate()
             }
+            start()
         }
-        horizontalScrollAnimator = anim
-        anim.start()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -188,15 +224,14 @@ class LrcView @JvmOverloads constructor(
         val currentText = lrcLines[currentLine].text
         if (currentText.isNotEmpty()) {
             val currentY = baselineY(viewCenterY + verticalOffset, activePaint)
-            drawLyricText(
-                canvas = canvas,
-                text = currentText,
-                centerX = centerX,
-                y = currentY,
-                paint = activePaint,
-                horizontalOffset = activeHorizontalOffset,
-                animateOverflow = true
-            )
+                drawLyricText(
+                    canvas = canvas,
+                    text = currentText,
+                    centerX = centerX,
+                    y = currentY,
+                    paint = activePaint,
+                    horizontalOffset = activeHorizontalOffset
+                )
         }
 
         val nextIndex = currentLine + 1
@@ -210,8 +245,7 @@ class LrcView @JvmOverloads constructor(
                     centerX = centerX,
                     y = nextY,
                     paint = nextPaint,
-                    horizontalOffset = 0f,
-                    animateOverflow = false
+                    horizontalOffset = nextHorizontalOffset
                 )
             }
         }
@@ -223,8 +257,7 @@ class LrcView @JvmOverloads constructor(
         centerX: Float,
         y: Float,
         paint: Paint,
-        horizontalOffset: Float,
-        animateOverflow: Boolean
+        horizontalOffset: Float
     ) {
         if (text.isEmpty()) return
 
@@ -239,11 +272,11 @@ class LrcView @JvmOverloads constructor(
         canvas.save()
         canvas.clipRect(clipRect)
 
-        val x = when {
-            textWidth <= available -> centerX - textWidth / 2f
-            animateOverflow -> left - horizontalOffset
-            else -> left
-        }.coerceIn(right - textWidth, left)
+        val x = if (textWidth <= available) {
+            centerX - textWidth / 2f
+        } else {
+            (left - horizontalOffset).coerceIn(right - textWidth, left)
+        }
 
         canvas.drawText(text, x, y, paint)
         canvas.restore()
@@ -251,7 +284,8 @@ class LrcView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         verticalScrollAnimator?.cancel()
-        horizontalScrollAnimator?.cancel()
+        activeHorizontalScrollAnimator?.cancel()
+        nextHorizontalScrollAnimator?.cancel()
         super.onDetachedFromWindow()
     }
 
