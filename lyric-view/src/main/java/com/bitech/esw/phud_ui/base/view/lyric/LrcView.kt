@@ -67,13 +67,24 @@ class LrcView @JvmOverloads constructor(
 
     fun setLrc(lines: List<LyricLine>?) {
         post {
-            lrcLines = lines.orEmpty().map { line ->
-                LyricLine(time = line.time, text = line.text.orEmpty())
-            }
+            lrcLines = lines.orEmpty()
+                .filterNotNull()
+                .map { line ->
+                    LyricLine(time = line.time, text = line.text.orEmpty())
+                }
             resetState()
             findCurrentLine()
             invalidate()
         }
+    }
+
+    private fun lineAt(index: Int): LyricLine? {
+        if (index !in lrcLines.indices) return null
+        return lrcLines[index]
+    }
+
+    private fun lineTextAt(index: Int): String {
+        return lineAt(index)?.text.orEmpty()
     }
 
     private fun resetState() {
@@ -98,7 +109,8 @@ class LrcView @JvmOverloads constructor(
 
         var newLine = -1
         for (i in lrcLines.indices) {
-            if (currentTime >= lrcLines[i].time) {
+            val line = lrcLines[i] ?: continue
+            if (currentTime >= line.time) {
                 newLine = i
             } else {
                 break
@@ -157,7 +169,7 @@ class LrcView @JvmOverloads constructor(
             return
         }
         activeHorizontalScrollAnimator = startHorizontalScroll(
-            text = lrcLines[currentLine].text,
+            text = lineTextAt(currentLine),
             paint = activePaint,
             currentAnimator = activeHorizontalScrollAnimator,
             onOffsetChanged = { activeHorizontalOffset = it }
@@ -172,7 +184,7 @@ class LrcView @JvmOverloads constructor(
             return
         }
         nextHorizontalScrollAnimator = startHorizontalScroll(
-            text = lrcLines[nextIndex].text,
+            text = lineTextAt(nextIndex),
             paint = nextPaint,
             currentAnimator = nextHorizontalScrollAnimator,
             onOffsetChanged = { nextHorizontalOffset = it }
@@ -216,38 +228,37 @@ class LrcView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (lrcLines.isEmpty() || currentLine < 0 || width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return
+        if (currentLine !in lrcLines.indices) return
 
         val centerX = width / 2f
         val viewCenterY = height / 2f
 
-        val currentText = lrcLines[currentLine].text
+        val currentText = lineTextAt(currentLine)
         if (currentText.isNotEmpty()) {
             val currentY = baselineY(viewCenterY + verticalOffset, activePaint)
-                drawLyricText(
-                    canvas = canvas,
-                    text = currentText,
-                    centerX = centerX,
-                    y = currentY,
-                    paint = activePaint,
-                    horizontalOffset = activeHorizontalOffset
-                )
+            drawLyricText(
+                canvas = canvas,
+                text = currentText,
+                centerX = centerX,
+                y = currentY,
+                paint = activePaint,
+                horizontalOffset = activeHorizontalOffset
+            )
         }
 
         val nextIndex = currentLine + 1
-        if (nextIndex in lrcLines.indices) {
-            val nextText = lrcLines[nextIndex].text
-            if (nextText.isNotEmpty()) {
-                val nextY = baselineY(viewCenterY + lineSpace + verticalOffset, nextPaint)
-                drawLyricText(
-                    canvas = canvas,
-                    text = nextText,
-                    centerX = centerX,
-                    y = nextY,
-                    paint = nextPaint,
-                    horizontalOffset = nextHorizontalOffset
-                )
-            }
+        val nextText = lineTextAt(nextIndex)
+        if (nextText.isNotEmpty()) {
+            val nextY = baselineY(viewCenterY + lineSpace + verticalOffset, nextPaint)
+            drawLyricText(
+                canvas = canvas,
+                text = nextText,
+                centerX = centerX,
+                y = nextY,
+                paint = nextPaint,
+                horizontalOffset = nextHorizontalOffset
+            )
         }
     }
 
